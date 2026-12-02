@@ -2,3 +2,4 @@ node_modules/
 .data/
 .netlify/
 .DS_Store
+netlify-export/
