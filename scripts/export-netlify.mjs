@@ -5,7 +5,7 @@
 //   npm install
 //   NETLIFY_SITE_ID=xxxx NETLIFY_TOKEN=xxxx node scripts/export-netlify.mjs [carpeta]
 //
-// NETLIFY_SITE_ID: Site configuration → Site details → «Project ID» (un UUID).
+// NETLIFY_SITE_ID: Site configuration → Site details → «Project ID». Si no lo encuentras, ejecuta sin él y el script lista tus sitios.
 // NETLIFY_TOKEN:   User settings → Applications → Personal access tokens → New access token.
 // La carpeta por defecto es ./netlify-export (no se sube a Git).
 
@@ -17,9 +17,20 @@ const siteID = process.env.NETLIFY_SITE_ID;
 const token = process.env.NETLIFY_TOKEN;
 const out = process.argv[2] || "netlify-export";
 
-if (!siteID || !token) {
-  console.error("Faltan NETLIFY_SITE_ID y NETLIFY_TOKEN. Mira las instrucciones al inicio de este archivo.");
+if (!token) {
+  console.error("Falta NETLIFY_TOKEN. Mira las instrucciones al inicio de este archivo.");
   process.exit(1);
+}
+
+// Sin NETLIFY_SITE_ID: lista tus sitios para que copies el «id» del tuyo.
+if (!siteID) {
+  const res = await fetch("https://api.netlify.com/api/v1/sites?per_page=100", { headers: { authorization: `Bearer ${token}` } });
+  if (!res.ok) { console.error(`Netlify no me dejó listar tus sitios (error ${res.status}). Revisa que el token esté bien copiado.`); process.exit(1); }
+  const sites = await res.json();
+  console.log(sites.length ? "Tus sitios en Netlify:\n" : "Netlify no devolvió ningún sitio con este token.");
+  for (const x of sites) console.log(`  ${x.name}   ${x.url}\n    id: ${x.id}\n`);
+  if (sites.length) console.log("Copia el id del sitio 1amooont y vuelve a ejecutar el comando con NETLIFY_SITE_ID.");
+  process.exit(0);
 }
 
 const store = getStore({ name: "portfolio", siteID, token, consistency: "strong" });
