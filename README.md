@@ -59,7 +59,7 @@ Cualquier dirección que no exista muestra la página 404 personalizada (`public
   - **Equipo**: cada trabajador con su forma de pago (mensual, por proyecto o por entrega), su tarifa habitual y, si atiende a varios clientes, su reparto habitual en porcentajes.
   - Los datos financieros **nunca se mezclan con los del sitio**: se guardan aparte, solo se leen con tu sesión de administrador y no se publican. Se guardan solos cada vez que cambias algo (no hace falta «Publicar cambios») y, si abres el panel en dos dispositivos, no se pisan entre sí.
   - La ganancia se calcula por **caja**: solo cuenta lo ya cobrado y lo ya pagado; lo pendiente se muestra aparte. Es un control tuyo, no un programa de contabilidad ni de impuestos.
-- **Respaldo**: descarga e importa un `.json` con todos tus datos del sitio. Los datos financieros tienen su propio respaldo dentro de Finanzas → Resumen.
+- **Respaldo**: el botón **Descargar respaldo completo** baja un solo `.zip` con todo: trabajos, clientes, testimonios, bitácora, perfil, **finanzas**, mensajes y todas las imágenes y audios. **Restaurar respaldo completo** lo devuelve todo (vuelve a subir los archivos y actualiza sus direcciones; luego pulsa «Publicar cambios»). El inicio del panel te avisa si llevas más de 7 días sin descargarlo. Guárdalo fuera del servicio (tu computador, Google Drive, correo): contiene tus finanzas, no lo compartas. Los respaldos sueltos (`.json` del sitio y de finanzas) siguen disponibles.
 - Los cambios no se ven en el sitio hasta que pulsas **Publicar cambios** (o `Ctrl/Cmd + S`). Si cierras la pestaña sin publicar, el borrador se recupera al volver.
 
 ## Compresión automática de archivos

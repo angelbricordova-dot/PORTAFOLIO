@@ -1,9 +1,12 @@
 import { initFinance, financeHTML } from "./finance.js";
+import { buildFullBackup, restoreFullBackup } from "./backup.js";
 import { esc, safeUrl, icon, SOCIALS, uid, slug, loadSite, normalize, parseMedia, coverOf, analyze, monthSummary, monthLong, monthName, cap, thisMonth, DELIVERABLES } from "./common.js";
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const TOKEN_KEY = "lamont_admin_token";
 const DRAFT_KEY = "lamont_admin_draft";
+const BACKUP_KEY = "lamont_last_backup";
+const daysSinceBackup = () => { const t = Number(safe(() => localStorage.getItem(BACKUP_KEY))); return t ? Math.floor((Date.now() - t) / 864e5) : null; };
 const SERVICE_ICONS = "film-strip paint-brush megaphone chats-circle monitor-play target sparkle lightbulb compass palette rocket trend-up video-camera image users-three star heart magic-wand globe trophy".split(" ");
 
 let S = null;          // contenido del sitio (borrador en memoria)
@@ -190,6 +193,7 @@ function viewHome() {
     [Object.values(p.socials).some(Boolean), "Enlaza tus redes (Instagram, YouTube, TikTok…)", "profile"],
   ];
   return `
+    ${S._source === "api" && (daysSinceBackup() === null || daysSinceBackup() > 7) ? `<div class="banner"><p><b>${daysSinceBackup() === null ? "Aún no has descargado un respaldo completo." : `Tu último respaldo fue hace ${daysSinceBackup()} días.`}</b> Es un solo archivo con tus clientes, testimonios, finanzas, imágenes y audios. Tarda unos segundos.</p><button class="btn btn--sm btn--accent" data-act="backup-full">Descargar respaldo completo</button></div>` : ""}
     ${S._source !== "api" ? `<div class="banner"><p><b>Aún no has publicado nada.</b> Lo que ves es contenido de ejemplo. Edítalo y pulsa «Publicar cambios».</p></div>` : ""}
     ${hasDemo ? `<div class="banner"><p>Hay <b>contenido de ejemplo</b> mezclado con el tuyo. Bórralo cuando ya tengas trabajos reales.</p><button class="btn btn--sm" data-act="clear-demo">Borrar ejemplos</button></div>` : ""}
     <div class="kpis">
@@ -796,8 +800,14 @@ function viewCategories() {
 /* ============ Respaldo ============ */
 function viewBackup() {
   return `
-    <section class="panel"><h2>Copia de seguridad</h2>
-      <p class="muted">Descarga todos tus datos en un archivo. Guárdalo de vez en cuando: es tu respaldo si algo sale mal. Los archivos subidos (imágenes) se guardan aparte en tu sitio.</p>
+    <section class="panel"><h2>Respaldo completo (recomendado)</h2>
+      <p class="muted">Un solo archivo <b>.zip</b> con todo: trabajos, clientes, testimonios, bitácora, perfil, <b>finanzas</b>, mensajes y todas las imágenes y audios que subiste. Guárdalo fuera del servicio (tu computador, Google Drive, correo). Hazlo cada semana y después de cambios grandes.${daysSinceBackup() === null ? "" : ` Último respaldo: hace ${daysSinceBackup()} días.`}</p>
+      <div class="toolbar"><button class="btn btn--accent" data-act="backup-full">${icon("file-arrow-down")} Descargar respaldo completo</button>
+        <label class="btn btn--ghost" for="restoreIn">${icon("file-arrow-up")} Restaurar respaldo completo</label><input id="restoreIn" type="file" accept=".zip,application/zip" hidden></div>
+      <p class="help" id="backupMsg" role="status"></p>
+      <p class="muted">Contiene tus datos financieros: no lo compartas.</p></section>
+    <section class="panel"><h2>Copia solo de los datos del sitio</h2>
+      <p class="muted">Descarga solo el contenido del sitio en un archivo .json (sin finanzas ni imágenes).</p>
       <div class="toolbar"><button class="btn" data-act="export">${icon("file-arrow-down")} Descargar respaldo</button>
         <label class="btn btn--ghost" for="importIn">${icon("file-arrow-up")} Importar respaldo</label><input id="importIn" type="file" accept="application/json" hidden></div></section>
     <section class="panel"><h2>Contenido de ejemplo</h2>
@@ -907,6 +917,7 @@ $("#view").addEventListener("click", (e) => {
       return api("/api/health").then((r) => { out.textContent = JSON.stringify(r, null, 2); }, (e) => { out.textContent = `No se pudo probar: ${e.message}`; });
     }
     case "export": return exportData();
+    case "backup-full": return fullBackup(b);
     case "reload": if (!dirty || confirm("Se perderán los cambios sin publicar. ¿Continuar?")) { safe(() => localStorage.removeItem(DRAFT_KEY)); dirty = false; loadSite({ fresh: true }).then((s) => { S = normalize(s); go(view); setStatus(); toast("Recargado desde lo publicado"); }); } return;
     case "clear-demo": {
       if (!confirm("¿Borrar todo el contenido de ejemplo?")) return;
@@ -950,6 +961,7 @@ $("#view").addEventListener("change", async (e) => {
     } catch (err) { toast(err.message, true); }
     return;
   }
+  if (e.target.id === "restoreIn" && e.target.files[0]) return fullRestore(e.target);
   if (e.target.id !== "importIn" || !e.target.files[0]) return;
   try {
     const doc = JSON.parse(await e.target.files[0].text());
@@ -959,6 +971,35 @@ $("#view").addEventListener("change", async (e) => {
     touch(); go("home"); toast("Respaldo importado. Publica para aplicarlo en el sitio.");
   } catch { toast("Ese archivo no parece un respaldo válido.", true); }
 });
+
+function backupNote(text) { const m = $("#backupMsg"); if (m) m.textContent = text; }
+
+async function fullBackup(btn) {
+  if (btn) btn.disabled = true;
+  try {
+    const out = await buildFullBackup(S, api, (t) => { backupNote(t); if (btn) btn.textContent = t; });
+    const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(out.blob), download: out.name });
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    safe(() => localStorage.setItem(BACKUP_KEY, String(Date.now())));
+    toast(`Respaldo descargado (${out.media} archivos).${out.missing.length ? ` ${out.missing.length} ya no existían.` : ""}`);
+    go(view);
+  } catch (e) { toast(e.message || "No pude armar el respaldo", true); if (btn) { btn.disabled = false; btn.textContent = "Descargar respaldo completo"; } }
+}
+
+async function fullRestore(input) {
+  const file = input.files[0];
+  input.value = "";
+  if (!confirm("Esto reemplaza el contenido del sitio y tus finanzas por los del respaldo, y vuelve a subir las imágenes y audios. ¿Continuar?")) return;
+  try {
+    const out = await restoreFullBackup(await file.arrayBuffer(), api, backupNote);
+    S = normalize({ ...S, ...out.site, _source: S._source });
+    touch(); go("backup");
+    backupNote("");
+    toast(`Restaurado: ${out.media} archivos${out.mediaFailed ? ` (${out.mediaFailed} fallaron)` : ""}${out.financeRestored ? " y finanzas" : ""}. Pulsa «Publicar cambios» para verlo en el sitio.`);
+    loadPending();
+  } catch (e) { backupNote(""); toast(e.message === "zip" || e.message === "zip-comprimido" ? "Ese archivo no parece un respaldo completo de este panel." : e.message, true); }
+}
 
 function exportData() {
   const { _source, ...doc } = S;
