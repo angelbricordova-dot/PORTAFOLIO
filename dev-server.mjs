@@ -6,7 +6,7 @@ import { extname, join, normalize } from "node:path";
 
 process.env.PORTFOLIO_LOCAL = "1";
 process.env.ADMIN_PASSWORD ||= "lamont";
-const { default: api } = await import("./netlify/functions/api.mjs");
+const { default: api } = await import("./server/api.mjs");
 
 const types = { ".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "text/javascript", ".mjs": "text/javascript", ".json": "application/json", ".svg": "image/svg+xml", ".webp": "image/webp", ".png": "image/png", ".woff2": "font/woff2" };
 const root = join(process.cwd(), "public");

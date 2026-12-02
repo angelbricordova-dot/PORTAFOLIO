@@ -1,12 +1,10 @@
 // API del portafolio: datos públicos, login del admin, guardado y subida de archivos.
-// Se ejecuta como Netlify Function (v2) y guarda todo en Netlify Blobs.
+// Se ejecuta como función de Vercel: datos en Redis (Upstash) y archivos en Vercel Blob.
 import { createHmac, createHash, timingSafeEqual, randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 
-export const config = { path: ["/api/*", "/media/*"] };
-
-const MAX_UPLOAD = 5.5 * 1024 * 1024; // las funciones aceptan ~6 MB por petición
+const MAX_UPLOAD = 4.4 * 1024 * 1024; // las funciones de Vercel aceptan 4,5 MB por petición
 const MAX_DOC = 900 * 1024;
 const SESSION_DAYS = 14;
 const ALLOWED_TYPES = {
@@ -25,17 +23,18 @@ const ALLOWED_TYPES = {
 };
 const DOC_KEYS = ["profile", "services", "categories", "clients", "projects", "months", "testimonials", "settings"];
 const MAX_PENDING = 60;
+const MAX_MESSAGES = 200;
+const EXT_TYPES = Object.fromEntries(Object.entries(ALLOWED_TYPES).map(([type, ext]) => [ext, type]));
 
 /* ---------- almacenamiento ---------- */
-// Se crea en cada petición: el acceso a Netlify Blobs va ligado a la invocación actual,
-// así que no se guarda entre peticiones (en instancias "calientes" caducaría).
 async function getStorage() {
   if (process.env.PORTFOLIO_LOCAL) return fileStore(join(process.cwd(), ".data"));
-  const { getStore } = await import("@netlify/blobs");
-  return getStore({ name: "portfolio", consistency: "strong" });
+  const { hasVercelStorage, vercelStore } = await import("./vercel-store.mjs");
+  if (!hasVercelStorage()) throw new Error("Falta conectar el almacenamiento en Vercel (Storage → Upstash Redis y Blob).");
+  return vercelStore();
 }
 
-// Misma interfaz mínima que Netlify Blobs, sobre disco, para probar en local.
+// Misma interfaz mínima, sobre disco, para probar en local.
 function fileStore(dir) {
   const path = (key) => join(dir, key.replace(/[^a-zA-Z0-9._-]/g, "_"));
   const meta = (key) => path(key) + ".meta.json";
@@ -140,37 +139,37 @@ function cleanFinance(input) {
 
 // Límite sencillo por IP para el formulario público (por instancia; basta para frenar el spam casual).
 const hits = new Map();
-function throttled(req) {
-  const ip = req.headers.get("x-nf-client-connection-ip") || (req.headers.get("x-forwarded-for") || "").split(",")[0].trim() || "local";
+function throttled(req, bucket = "testi") {
+  const ip = (req.headers.get("x-forwarded-for") || "").split(",")[0].trim() || "local";
   const now = Date.now();
-  const list = (hits.get(ip) || []).filter((t) => now - t < 3600e3);
-  if (list.length >= 3) { hits.set(ip, list); return true; }
-  list.push(now); hits.set(ip, list);
+  const k = `${bucket}:${ip}`;
+  const list = (hits.get(k) || []).filter((t) => now - t < 3600e3);
+  if (list.length >= 3) { hits.set(k, list); return true; }
+  list.push(now); hits.set(k, list);
   if (hits.size > 500) hits.clear();
   return false;
 }
 const clip = (v, n) => String(v ?? "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "").trim().slice(0, n);
 
 /* ---------- rutas ---------- */
-export default async (req) => {
+const handler = async (req) => {
   const url = new URL(req.url);
   const path = url.pathname.replace(/\/+$/, "");
   const method = req.method;
 
   try {
     // Archivos subidos
-    if (path.startsWith("/media/") && method === "GET") {
-      const id = path.slice(7);
+    if ((path.startsWith("/media/") || path.startsWith("/api/media/")) && method === "GET") {
+      const id = path.slice(path.lastIndexOf("/") + 1);
       if (!/^[a-f0-9-]{36}\.[a-z0-9]{3,4}$/.test(id)) return fail(404, "No encontrado");
       const store = await getStorage();
       const found = await store.getWithMetadata(`media-${id}`, { type: "arrayBuffer" });
       if (!found) return fail(404, "No encontrado");
       return new Response(found.data, {
         headers: {
-          "content-type": found.metadata?.type || "application/octet-stream",
+          "content-type": found.metadata?.type || EXT_TYPES[id.split(".").pop()] || "application/octet-stream",
+          // los archivos nunca cambian (cada subida tiene un id nuevo): el CDN los guarda y la función casi no se ejecuta
           "cache-control": "public, max-age=31536000, immutable",
-          // los archivos nunca cambian (cada subida tiene un id nuevo): el CDN de Netlify los guarda y la función casi no se ejecuta
-          "netlify-cdn-cache-control": "public, max-age=31536000, durable",
           "x-content-type-options": "nosniff",
           "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
         },
@@ -181,7 +180,7 @@ export default async (req) => {
       const store = await getStorage();
       const doc = await store.get("site", { type: "json" });
       // el CDN guarda los datos 20 s: muchas visitas seguidas no ejecutan la función cada vez
-      return json(doc || { empty: true }, 200, { "cache-control": "public, max-age=0, must-revalidate", "netlify-cdn-cache-control": "public, s-maxage=20" });
+      return json(doc || { empty: true }, 200, { "cache-control": "public, max-age=0, must-revalidate", "vercel-cdn-cache-control": "public, s-maxage=20" });
     }
 
     // Testimonio enviado por un cliente: queda pendiente hasta que Lamont lo apruebe.
@@ -201,8 +200,25 @@ export default async (req) => {
       return json({ ok: true });
     }
 
+    // Mensaje del formulario de contacto: queda guardado en el panel (sección Mensajes).
+    if (path === "/api/contact" && method === "POST") {
+      const raw = await req.text();
+      if (raw.length > 6000) return fail(413, "El mensaje es demasiado largo");
+      let body; try { body = JSON.parse(raw); } catch { return fail(400, "Formato inválido"); }
+      if (body.website) return json({ ok: true }); // campo trampa para bots
+      const item = { name: clip(body.nombre, 80), email: clip(body.correo, 120), message: clip(body.mensaje, 2000) };
+      if (!item.name || !/^\S+@\S+\.\S+$/.test(item.email) || item.message.length < 5) return fail(400, "Revisa tu nombre, tu correo y el mensaje.");
+      if (throttled(req, "contact")) return fail(429, "Ya enviaste varios mensajes. Inténtalo más tarde.");
+      const store = await getStorage();
+      const list = (await store.get("messages", { type: "json" })) || [];
+      if (list.length >= MAX_MESSAGES) return fail(503, "El buzón está lleno. Escríbeme por correo o redes.");
+      list.push({ id: randomUUID(), ...item, createdAt: new Date().toISOString() });
+      await store.setJSON("messages", list);
+      return json({ ok: true });
+    }
+
     if (path === "/api/login" && method === "POST") {
-      if (!process.env.ADMIN_PASSWORD) return fail(503, "Falta configurar ADMIN_PASSWORD en Netlify (Site configuration → Environment variables).");
+      if (!process.env.ADMIN_PASSWORD) return fail(503, "Falta configurar ADMIN_PASSWORD en Vercel (Settings → Environment Variables).");
       const body = await req.json().catch(() => ({}));
       if (!samePassword(body.password ?? "")) {
         await new Promise((r) => setTimeout(r, 900));
@@ -253,9 +269,9 @@ export default async (req) => {
       return json({ ok: true, rev: doc.rev }, 200, { "cache-control": "private, no-store" });
     }
 
-    // Diagnóstico: comprueba que el almacenamiento (Netlify Blobs) lee y escribe.
+    // Diagnóstico: comprueba que el almacenamiento (Redis + Blob) lee y escribe.
     if (path === "/api/health" && method === "GET") {
-      const out = { node: process.version, password: !!process.env.ADMIN_PASSWORD, netlify: !!process.env.NETLIFY, blobsContext: !!process.env.NETLIFY_BLOBS_CONTEXT, steps: {} };
+      const out = { node: process.version, password: !!process.env.ADMIN_PASSWORD, vercel: !!process.env.VERCEL, redis: !!(process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL), blob: !!process.env.BLOB_READ_WRITE_TOKEN, steps: {} };
       const step = async (name, fn) => { try { out.steps[name] = (await fn()) ?? "ok"; } catch (e) { out.steps[name] = `FALLÓ: ${e?.name}: ${String(e?.message || e).slice(0, 300)}`; } };
       let store;
       await step("abrir almacenamiento", async () => { store = await getStorage(); });
@@ -266,6 +282,19 @@ export default async (req) => {
         await step("borrar", () => store.delete("health-check"));
       }
       return json(out);
+    }
+
+    if (path === "/api/messages" && method === "GET") {
+      const store = await getStorage();
+      return json({ items: (await store.get("messages", { type: "json" })) || [] }, 200, { "cache-control": "private, no-store" });
+    }
+
+    if (path.startsWith("/api/messages/") && method === "DELETE") {
+      const id = path.slice(14);
+      const store = await getStorage();
+      const list = ((await store.get("messages", { type: "json" })) || []).filter((x) => x.id !== id);
+      await store.setJSON("messages", list);
+      return json({ ok: true });
     }
 
     if (path === "/api/pending" && method === "GET") {
@@ -287,7 +316,7 @@ export default async (req) => {
       if (!ext) return fail(415, "Formato no permitido. Usa imágenes (JPG, PNG, WebP, GIF), MP4/WebM o audio (MP3, M4A, AAC, OGG, WAV).");
       const buf = await req.arrayBuffer();
       if (!buf.byteLength) return fail(400, "Archivo vacío");
-      if (buf.byteLength > MAX_UPLOAD) return fail(413, "El archivo supera 5 MB. Para videos largos usa un enlace de YouTube o Vimeo.");
+      if (buf.byteLength > MAX_UPLOAD) return fail(413, "El archivo supera 4,4 MB. Para videos largos usa un enlace de YouTube o Vimeo.");
       const id = `${randomUUID()}.${ext}`;
       const store = await getStorage();
       await store.set(`media-${id}`, buf, { metadata: { type, size: buf.byteLength } });
@@ -310,3 +339,4 @@ export default async (req) => {
     return fail(500, `Error del servidor${detail}`);
   }
 };
+export default handler;

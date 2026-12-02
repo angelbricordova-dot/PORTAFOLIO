@@ -375,12 +375,12 @@ function renderContact() {
     e.preventDefault();
     btn.disabled = true; msg.className = "form__msg"; msg.textContent = "Enviando…";
     try {
-      const res = await fetch("/", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(new FormData(form)).toString() });
-      if (!res.ok) throw new Error();
+      const res = await fetch("/api/contact", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(Object.fromEntries(new FormData(form))) });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "");
       form.reset(); msg.className = "form__msg ok"; msg.textContent = "Mensaje enviado. Te respondo pronto.";
-    } catch {
+    } catch (err) {
       msg.className = "form__msg err";
-      msg.textContent = p.email ? `No se pudo enviar. Escríbeme a ${p.email}.` : "No se pudo enviar. Intenta de nuevo en un momento.";
+      msg.textContent = err?.message ? err.message : p.email ? `No se pudo enviar. Escríbeme a ${p.email}.` : "No se pudo enviar. Intenta de nuevo en un momento.";
     } finally { btn.disabled = false; }
   });
 }

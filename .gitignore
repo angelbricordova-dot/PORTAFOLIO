@@ -3,3 +3,6 @@ node_modules/
 .netlify/
 .DS_Store
 netlify-export/
+.vercel/
+.env*.local
+.env.local

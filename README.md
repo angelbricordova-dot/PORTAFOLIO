@@ -1,25 +1,42 @@
 # Portafolio de Lamont
 
-Sitio de portafolio con panel de administración, hecho para Netlify. No tiene paso de compilación: son archivos estáticos, una función serverless y Netlify Blobs para guardar los datos y las imágenes.
+Sitio de portafolio con panel de administración, hecho para **Vercel** (plan gratuito, sin tarjeta). No tiene paso de compilación: archivos estáticos en `public/`, una función en `api/` y dos almacenamientos gratuitos de Vercel: **Redis (Upstash)** para los datos y **Blob** para imágenes y audios.
 
 ```
 public/            lo que se publica (sitio en /, panel en /panel)
-netlify/functions/ API: datos públicos, login, guardado y subida de archivos
-scripts/           herramientas para regenerar iconos, fuentes y el personaje 3D
-dev-server.mjs     servidor local para probar todo sin Netlify
+api/               punto de entrada de la función de Vercel
+server/            la API (datos, login, mensajes, finanzas, subida de archivos)
+scripts/           herramientas: exportar de Netlify, importar a Vercel, regenerar iconos y fuentes
+dev-server.mjs     servidor local para probar todo sin Vercel
+vercel.json        rutas (/panel, /media) y cabeceras
 ```
 
-## Publicar en Netlify
+## Publicar en Vercel (gratis)
 
-1. En Netlify: **Add new site → Import an existing project** y elige este repositorio. La configuración sale de `netlify.toml` (publica `public/`, funciones en `netlify/functions/`).
-2. Antes del primer despliegue, en **Site configuration → Environment variables** crea:
-   - `ADMIN_PASSWORD`: la contraseña con la que entrarás al panel. Usa una larga.
-   - `SESSION_SECRET` (opcional): una cadena aleatoria para firmar las sesiones.
-3. Despliega. Entra a `tu-sitio.netlify.app/panel`, inicia sesión y pulsa **Publicar cambios**.
+1. En [vercel.com](https://vercel.com) entra con tu cuenta de GitHub → **Add New → Project** → elige este repositorio y pulsa **Deploy**. La configuración sale de `vercel.json`.
+2. En el proyecto, pestaña **Storage**, crea y conecta (plan gratuito, sin tarjeta):
+   - **Upstash Redis** (Marketplace). Crea sus variables `KV_REST_API_URL` y `KV_REST_API_TOKEN`.
+   - **Blob**. Crea `BLOB_READ_WRITE_TOKEN`.
+3. En **Settings → Environment Variables** crea `ADMIN_PASSWORD` (la contraseña del panel, larga) y, opcional, `SESSION_SECRET` (cadena aleatoria para firmar sesiones).
+4. Haz un **Redeploy** (pestaña Deployments → ⋯ → Redeploy) para que tome las variables.
+5. Entra a `tu-sitio.vercel.app/panel`. En **Respaldo → Probar conexión** todo debe salir OK.
 
-> Arrastrar la carpeta a Netlify Drop **no** sirve: ese método no despliega funciones, y sin ellas no hay panel.
+> El plan Hobby de Vercel es para uso personal. Si el portafolio genera ingresos directos, revisa sus términos.
 
-El formulario de contacto usa Netlify Forms. Los mensajes llegan en **Forms** dentro de Netlify; ahí también puedes activar avisos por correo.
+## Recuperar los datos de Netlify
+
+Si tienes archivos de respaldo (`lamont-respaldo-AAAA-MM-DD.json` desde **Respaldo → Descargar** y `finanzas-respaldo.json` desde **Finanzas → Resumen**), impórtalos en el panel nuevo: **Respaldo → Importar** y **Finanzas → Resumen → Importar respaldo**. Esos respaldos **no incluyen imágenes ni audios**.
+
+Si Netlify aún te deja leer el almacén, copia todo, imágenes y audios incluidos, con sus mismas direcciones:
+
+```bash
+npm install
+# 1) Desde Netlify (solo lee; necesita el Project ID del sitio y un token personal):
+NETLIFY_SITE_ID=... NETLIFY_TOKEN=... npm run export:netlify
+# 2) Hacia Vercel (con las variables del proyecto descargadas):
+npx vercel link && npx vercel env pull .env.local
+node --env-file=.env.local scripts/import-to-vercel.mjs
+```
 
 ## Entrar al panel
 
@@ -32,6 +49,7 @@ Cualquier dirección que no exista muestra la página 404 personalizada (`public
 - **Trabajos**: título, cliente, categoría, mes, descripción y etiquetas. Sube imágenes (se optimizan solas a WebP) o pega enlaces de YouTube, Vimeo, Drive o `.mp4`. Puedes elegir la portada, ordenar los medios, destacar un trabajo (tarjeta grande) u ocultarlo.
 - **Bitácora mensual**: por cada mes anota clientes, entregas (videos, diseños, publicaciones, campañas), logro y notas privadas. El sitio calcula solo las cifras, la gráfica de actividad, los clientes más constantes, la racha y un texto de análisis. «Generar resumen» crea el texto del mes.
 - **Testimonios**: publica mensajes de texto, **audios** de tus clientes (botón «Subir audio de un cliente»; sirve cualquier audio, incluidas las notas de voz de WhatsApp), capturas de sus mensajes y videos (enlace). Cada uno puede llevar estrellas, foto de la persona y destacarse. Además hay un **enlace para tus clientes** (`tu-sitio/#testimonio`): lo abren, escriben su testimonio y te llega al panel como «pendiente»; tú lo revisas, lo editas si quieres y lo publicas.
+- **Mensajes**: lo que te escriben desde el formulario de Contacto llega aquí (nombre, correo y mensaje), con botón para responder por correo y descartarlo. Máximo 3 envíos por hora por visitante.
 - **Clientes activos y plazas**: en **Clientes** marca con el botón ✓ a quienes son clientes **activos ahora** (o con la casilla al crear un trabajo). Aparecen al inicio del sitio en «Trabajando ahora con». Indica tus **plazas en total** y el sitio muestra cuántas te quedan libres (cada plaza libre lleva a Contacto); con 0 libres dice «Agenda completa por ahora». Si no defines las plazas, muestra «Abierto a nuevos clientes». Es público: no pongas ahí datos financieros (esos están en Finanzas).
 - **Clientes, Perfil, Servicios, Categorías**: todo lo que se ve en el sitio se edita aquí. En Perfil también están los años de experiencia («+8»), las fotos y las redes sociales (Instagram, TikTok, YouTube, LinkedIn, Behance, X, Threads, Facebook y Twitch).
 - **Finanzas** (privado): control de tus clientes, tu equipo, ingresos y gastos en dólares. Tiene cuatro pestañas:
@@ -49,13 +67,13 @@ Cualquier dirección que no exista muestra la página 404 personalizada (`public
 Todo lo que subes desde el panel se optimiza **en tu navegador, antes de subirlo**, para que el servidor guarde y sirva archivos livianos:
 
 - **Imágenes** → WebP, sin ampliarlas, hasta un peso objetivo según su uso (portadas ~500 KB, capturas de chat ~650 KB con texto legible, fotos de perfil ~380 KB, logos ~120 KB, avatares ~70 KB).
-- **Audios** (WhatsApp `.opus`, MP3, M4A, WAV…) → MP3 mono de calidad de voz, entre 32 y 64 kbps según el original. Un minuto pesa unos 240–480 KB y suena en todos los dispositivos, iPhone incluido. Si el navegador no puede leer el formato, se sube tal cual (si pesa menos de 5 MB).
-- Los archivos se sirven con caché de larga duración en el CDN de Netlify, así que la función casi no se ejecuta al verlos. Los datos del sitio se cachean 20 segundos en el CDN.
+- **Audios** (WhatsApp `.opus`, MP3, M4A, WAV…) → MP3 mono de calidad de voz, entre 32 y 64 kbps según el original. Un minuto pesa unos 240–480 KB y suena en todos los dispositivos, iPhone incluido. Si el navegador no puede leer el formato, se sube tal cual (si pesa menos de 4 MB).
+- Los archivos se sirven con caché de larga duración en el CDN de Vercel, así que la función casi no se ejecuta al verlos. Los datos del sitio se cachean 20 segundos en el CDN.
 - El codificador de MP3 es `lamejs` (se copia a `public/assets/js/vendor/` con `npm run assets`).
 
 ## Límites que conviene conocer
 
-- Después de comprimir, cada archivo puede pesar hasta **5 MB** (límite de las funciones de Netlify); un audio puede durar hasta unos 20 minutos. Los GIF y los videos MP4 no se comprimen: para videos usa enlaces de YouTube o Vimeo. Para videos largos usa enlaces de YouTube o Vimeo.
+- Después de comprimir, cada archivo puede pesar hasta **4,4 MB** (límite de las funciones de Vercel); un audio puede durar hasta unos 15 minutos. Los GIF y los videos MP4 no se comprimen: para videos usa enlaces de YouTube o Vimeo. Para videos largos usa enlaces de YouTube o Vimeo.
 - Quitar una imagen de un trabajo no la borra del almacenamiento; no afecta al sitio.
 - El formulario público de testimonios limita a 3 envíos por hora por visitante y guarda como máximo 60 pendientes; nada se publica sin tu aprobación.
 - Un solo administrador: si dos personas publican a la vez, gana el último en guardar.

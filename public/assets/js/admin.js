@@ -12,6 +12,7 @@ let view = "home";
 let token = safe(() => localStorage.getItem(TOKEN_KEY));
 let filters = { q: "", cat: "all" };
 let financeReady = false;
+let messages = [];     // mensajes del formulario de contacto
 let pending = [];      // testimonios enviados por clientes, esperando revisión
 
 function safe(fn) { try { return fn(); } catch { return null; } }
@@ -57,7 +58,7 @@ $("#loginForm").addEventListener("submit", async (e) => {
     await start();
   } catch (error) {
     err.textContent = error.status === 404 || error instanceof SyntaxError
-      ? "No encuentro la API. Despliega en Netlify o usa «npm run dev» para probar en local."
+      ? "No encuentro la API. Despliega en Vercel o usa «npm run dev» para probar en local."
       : error.message;
   } finally { btn.disabled = false; }
 });
@@ -91,6 +92,7 @@ async function start() {
 
 async function loadPending() {
   try { pending = (await api("/api/pending")).items || []; } catch { pending = []; }
+  try { messages = (await api("/api/messages")).items || []; } catch { messages = []; }
   go(view);
 }
 // Los que ya pasaron al borrador no se muestran como pendientes.
@@ -145,6 +147,7 @@ const VIEWS = {
   finance: ["Finanzas", "chart-bar"],
   projects: ["Trabajos", "film-strip"],
   testimonials: ["Testimonios", "quotes"],
+  messages: ["Mensajes", "envelope-simple"],
   months: ["Bitácora mensual", "calendar-blank"],
   clients: ["Clientes", "users"],
   profile: ["Perfil y contacto", "note-pencil"],
@@ -162,7 +165,7 @@ function go(name) {
   view = name;
   $("#nav").innerHTML = Object.entries(VIEWS).map(([id, [label, ico]]) => {
     const count = { projects: S.projects.length, testimonials: S.testimonials.length, months: S.months.length, clients: S.clients.length }[id];
-    const waiting = id === "testimonials" ? pendingList().length : 0;
+    const waiting = id === "testimonials" ? pendingList().length : id === "messages" ? messages.length : 0;
     return `<button class="nav-btn" data-go="${id}" ${id === view ? 'aria-current="page"' : ""}>${icon(ico)}${esc(label)}${waiting ? `<b class="dot" title="Pendientes de revisar">${waiting}</b>` : ""}${count != null ? `<small>${count}</small>` : ""}</button>`;
   }).join("");
   $("#title").textContent = VIEWS[name][0];
@@ -171,7 +174,7 @@ function go(name) {
 $("#nav").addEventListener("click", (e) => { const b = e.target.closest("[data-go]"); if (b) { go(b.dataset.go); scrollTo(0, 0); } });
 
 function paint() {
-  $("#view").innerHTML = ({ home: viewHome, finance: financeHTML, projects: viewProjects, testimonials: viewTestimonials, months: viewMonths, clients: viewClients, profile: viewProfile, services: viewServices, categories: viewCategories, backup: viewBackup })[view]();
+  $("#view").innerHTML = ({ home: viewHome, finance: financeHTML, projects: viewProjects, testimonials: viewTestimonials, messages: viewMessages, months: viewMonths, clients: viewClients, profile: viewProfile, services: viewServices, categories: viewCategories, backup: viewBackup })[view]();
 }
 
 /* ============ Resumen ============ */
@@ -301,7 +304,7 @@ function renderMediaBox() {
   if (!box) return;
   box.innerHTML = `
     <label class="drop" id="drop"><input type="file" id="fileIn" accept="image/*,video/mp4,video/webm" multiple hidden>
-      ${icon("upload-simple")}<b>Arrastra archivos o toca para elegir</b><span class="help">Imágenes (se optimizan solas) y clips cortos hasta 5 MB.</span></label>
+      ${icon("upload-simple")}<b>Arrastra archivos o toca para elegir</b><span class="help">Imágenes (se optimizan solas) y clips cortos hasta 4 MB.</span></label>
     <div class="add-link"><input type="url" id="linkIn" placeholder="Pega un enlace de YouTube, Vimeo, Drive o .mp4" aria-label="Enlace de video"><button class="btn btn--sm" type="button" id="linkAdd">Agregar</button></div>
     <div class="media">${draftMedia.map((m, i) => {
       const parsed = parseMedia(m.url);
@@ -348,7 +351,7 @@ async function addFiles(files) {
   renderMediaBox();
 }
 
-// Las imágenes se reducen y pasan a WebP en el navegador: cargan rápido y caben en el límite de 5 MB.
+// Las imágenes se reducen y pasan a WebP en el navegador: cargan rápido y caben en el límite de 4 MB.
 /* ---------- Subida con compresión ----------
    Todo se optimiza en tu navegador antes de subirlo: así el servidor guarda y sirve archivos
    mucho más livianos, el sitio carga rápido y el almacenamiento dura mucho más. */
@@ -453,11 +456,11 @@ async function uploadFile(file, { kind = "cover", progress } = {}) {
     const mp3 = await compressAudio(file, progress);
     // MP3, M4A y AAC suenan en todas partes: si el original ya pesa menos, se deja como está
     if (mp3 && !(mp3.size >= file.size && ["mp3", "m4a", "aac"].includes(ext))) { blob = mp3; type = "audio/mpeg"; }
-    else if (file.size > 5.5 * MB) throw new Error("No pude leer este audio y pesa más de 5 MB. Conviértelo a MP3 e inténtalo de nuevo.");
+    else if (file.size > 4.4 * MB) throw new Error("No pude leer este audio y pesa más de 4 MB. Conviértelo a MP3 e inténtalo de nuevo.");
   } else if (type === "image/gif" && file.size > 2 * MB) {
     toast("Los GIF pesan mucho y no se pueden comprimir. Si puedes, usa un video MP4 corto.", true);
   }
-  if (blob.size > 5.5 * MB) throw new Error(`${file.name} pesa ${fmtSize(blob.size)} y el límite es 5 MB. Para videos largos usa un enlace de YouTube o Vimeo.`);
+  if (blob.size > 4.4 * MB) throw new Error(`${file.name} pesa ${fmtSize(blob.size)} y el límite es 4 MB. Para videos largos usa un enlace de YouTube o Vimeo.`);
   progress?.("Subiendo…");
   const out = await api("/api/upload", { method: "POST", body: blob, type });
   if (blob !== file && file.size > 150 * 1024 && blob.size < file.size * 0.75) toast(`Optimizado: ${fmtSize(file.size)} → ${fmtSize(blob.size)}`);
@@ -508,6 +511,20 @@ function viewTestimonials() {
           <button class="icon-btn danger" data-act="testi-del" data-id="${esc(t.id)}" title="Borrar" aria-label="Borrar">${icon("trash")}</button>
         </div></article>`;
     }).join("") : `<div class="empty"><strong>Aún no hay testimonios</strong><span>Publica el primero: un mensaje, un audio o una captura de tu cliente.</span></div>`}</div>`;
+}
+
+function viewMessages() {
+  const list = [...messages].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+  return `
+    <section class="panel"><h2>Mensajes del formulario de contacto</h2>
+      <p class="muted">Lo que te escriben desde la sección Contacto llega aquí. Responde por correo y descarta el mensaje cuando termines.</p></section>
+    <div class="list">${list.length ? list.map((m) => `
+      <article class="item" style="grid-template-columns:minmax(0,1fr) auto"><div style="padding:6px 8px">
+        <h3>${esc(m.name)} <a class="muted" style="font-weight:500" href="mailto:${esc(m.email)}">${esc(m.email)}</a></h3>
+        <div class="meta"><span>${esc(new Date(m.createdAt).toLocaleString("es"))}</span></div>
+        <p style="margin-top:8px;white-space:pre-line;overflow-wrap:anywhere">${esc(m.message)}</p></div>
+        <div class="item__actions" style="flex-direction:column;align-items:stretch"><a class="btn btn--sm btn--accent" href="mailto:${esc(m.email)}">Responder</a><button class="btn btn--sm btn--ghost" data-act="msg-del" data-id="${esc(m.id)}">Descartar</button></div></article>`).join("")
+      : `<div class="empty"><strong>Aún no hay mensajes</strong><span>Cuando alguien te escriba desde el sitio, aparecerá aquí.</span></div>`}</div>`;
 }
 
 let draftT = { media: "", avatar: "" };
@@ -791,7 +808,7 @@ function viewBackup() {
       <div class="toolbar"><button class="btn btn--ghost" data-act="health">${icon("check-circle")} Probar conexión con el servidor</button></div>
       <pre id="healthOut" class="health" hidden></pre></section>
     <section class="panel"><h2>Acceso</h2>
-      <p class="muted">La contraseña de este panel es la variable <b>ADMIN_PASSWORD</b> de Netlify (Site configuration → Environment variables). Para cambiarla, edita la variable y vuelve a desplegar.</p></section>`;
+      <p class="muted">La contraseña de este panel es la variable <b>ADMIN_PASSWORD</b> de Vercel (Settings → Environment Variables). Para cambiarla, edita la variable y vuelve a desplegar.</p></section>`;
 }
 
 /* ============ Diálogo genérico ============ */
@@ -863,6 +880,7 @@ $("#view").addEventListener("click", (e) => {
     case "testi-del": if (confirmDel("este testimonio")) { S.testimonials = S.testimonials.filter((t) => t.id !== id); touch(); go("testimonials"); } return;
     case "pending-open": return openTestimonialForm(null, pending.find((p) => p.id === id));
     case "pending-del": if (confirm("¿Descartar este mensaje? No se publicará.")) { api(`/api/pending/${id}`, { method: "DELETE" }).then(() => { pending = pending.filter((p) => p.id !== id); go("testimonials"); }).catch((e) => toast(e.message, true)); } return;
+    case "msg-del": if (confirm("¿Descartar este mensaje? No se puede recuperar.")) { api(`/api/messages/${id}`, { method: "DELETE" }).then(() => { messages = messages.filter((m) => m.id !== id); go("messages"); }).catch((e) => toast(e.message, true)); } return;
     case "copy-link": return navigator.clipboard?.writeText(`${location.origin}/#testimonio`).then(() => toast("Enlace copiado. Envíaselo a tus clientes."), () => toast("No pude copiar el enlace", true));
     case "month-new": return openMonthForm();
     case "month-edit": return openMonthForm(id);
